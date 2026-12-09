@@ -1,0 +1,740 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aircraft Takeoff Simulator</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    padding: 25px;
+    background: #081321;
+    color: white;
+    font-family: Arial, sans-serif;
+}
+
+main {
+    max-width: 1150px;
+    margin: auto;
+}
+
+h1 { margin-bottom: 5px; }
+
+.subtitle { color: #9eb3c7; }
+
+canvas {
+    width: 100%;
+    display: block;
+    margin-top: 20px;
+    border-radius: 12px;
+    background: #9bc4d8;
+}
+
+.metrics {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-top: 15px;
+}
+
+.metric, .panel {
+    background: #14263a;
+    padding: 17px;
+    border-radius: 10px;
+}
+
+.metric span {
+    display: block;
+    color: #9eb3c7;
+    font-size: 12px;
+    margin-bottom: 8px;
+}
+
+.metric strong {
+    font-size: 23px;
+    font-variant-numeric: tabular-nums;
+}
+
+.panel { margin-top: 15px; }
+
+.controls {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+}
+
+.control label {
+    display: block;
+    margin-bottom: 10px;
+    font-size: 13px;
+}
+
+input {
+    width: 100%;
+    accent-color: #35bdf1;
+}
+
+button {
+    padding: 12px 22px;
+    border: none;
+    border-radius: 7px;
+    background: #168fc4;
+    color: white;
+    cursor: pointer;
+    font-weight: bold;
+    margin: 5px;
+}
+
+button:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+}
+
+#status {
+    color: #5de0a3;
+}
+
+.progress {
+    height: 9px;
+    background: #30445a;
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+#progress {
+    width: 0%;
+    height: 100%;
+    background: #43d69b;
+}
+
+@media(max-width:700px) {
+    .metrics { grid-template-columns: repeat(2,1fr); }
+    .controls { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+
+<body>
+
+<main>
+
+<h1>Takeoff Simulator</h1>
+<p class="subtitle">
+Aircraft acceleration, Newton's Second Law and rotation distance
+</p>
+
+<canvas id="scene" width="1100" height="420"></canvas>
+
+<div class="metrics">
+
+    <div class="metric">
+        <span>AIRSPEED</span>
+        <strong id="speed">0 km/h</strong>
+    </div>
+
+    <div class="metric">
+        <span>DISTANCE</span>
+        <strong id="distance">0 m</strong>
+    </div>
+
+    <div class="metric">
+        <span>ACCELERATION</span>
+        <strong id="accel">2.391 m/s²</strong>
+    </div>
+
+    <div class="metric">
+        <span>ELAPSED TIME</span>
+        <strong id="time">0.00 s</strong>
+    </div>
+
+</div>
+
+<div class="panel">
+
+<h2>Aircraft parameters</h2>
+
+<div class="controls">
+
+    <div class="control">
+        <label>
+            Aircraft mass:
+            <b id="massVal">68,000 kg</b>
+        </label>
+        <input id="mass" type="range"
+            min="2000" max="85000"
+            step="500" value="68000">
+    </div>
+
+    <div class="control">
+        <label>
+            Engine thrust:
+            <b id="thrustVal">196.6 kN</b>
+        </label>
+        <input id="thrust" type="range"
+            min="80000" max="240000"
+            step="1000" value="196600">
+    </div>
+
+    <div class="control">
+        <label>
+            Rotation speed:
+            <b id="rotationVal">135 knots</b>
+        </label>
+        <input id="rotation" type="range"
+            min="100" max="200"
+            value="135">
+    </div>
+
+</div>
+
+<br>
+
+<button id="start">▶ START</button>
+<button id="pause">Ⅱ PAUSE</button>
+<button id="reset">↺ RESET</button>
+
+<h3 id="status">Aircraft ready</h3>
+
+<div class="progress">
+    <div id="progress"></div>
+</div>
+
+<p id="progressText">0% of rotation speed reached</p>
+
+</div>
+
+<div class="panel">
+<h3>Live force analysis</h3>
+
+<p>Engine thrust: <b id="thrustLive">196.60 kN</b></p>
+<p>Opposing force: <b id="oppLive">34.02 kN</b></p>
+<p>Net force: <b id="netLive">162.58 kN</b></p>
+<p>Rotation velocity: <b id="targetLive">69.45 m/s</b></p>
+
+</div>
+
+<p class="subtitle">
+By Rithvik Reddy and Aniket Gaitonde 11-C
+</p>
+
+</main>
+
+<script>
+
+const canvas = document.getElementById("scene");
+const ctx = canvas.getContext("2d");
+
+const $ = id => document.getElementById(id);
+
+// =====================================
+// PHYSICS PARAMETERS
+// =====================================
+
+let mass = 68000;
+let thrust = 196600;
+let rotation = 135;
+
+const initialOpp = 22683;
+const finalOpp = 45366;
+const averageOpp = (initialOpp + finalOpp) / 2;
+
+function targetSpeed() {
+    return rotation * 0.514444;
+}
+
+function opposingForce() {
+    return averageOpp;
+}
+
+function getAcceleration() {
+    return (thrust - opposingForce()) / mass;
+}
+
+// =====================================
+// SIMULATION VARIABLES
+// =====================================
+
+let velocity = 0;
+let distance = 0;
+let elapsed = 0;
+
+let running = false;
+let airborne = false;
+let climbTime = 0;
+
+let lastFrame = 0;
+let animationId = null;
+
+// Visual time scaling:
+// 1 second of simulation time takes 1 second of animation.
+const TIME_SCALE = 1;
+
+// =====================================
+// AIRCRAFT DRAWING
+// =====================================
+
+function drawPlane(x, y, pitch, gearDown) {
+
+    ctx.save();
+
+    ctx.translate(x, y);
+    ctx.rotate(-pitch);
+
+    // Main fuselage
+    ctx.fillStyle = "#f5f7f8";
+
+    ctx.beginPath();
+    ctx.moveTo(-155, -15);
+    ctx.quadraticCurveTo(-165, -25, -145, -29);
+    ctx.lineTo(115, -29);
+    ctx.quadraticCurveTo(160, -28, 175, -16);
+    ctx.quadraticCurveTo(160, -5, 115, -5);
+    ctx.lineTo(-145, -5);
+    ctx.quadraticCurveTo(-165, -5, -155, -15);
+    ctx.fill();
+
+    // Blue airline stripe
+    ctx.fillStyle = "#078fc2";
+    ctx.fillRect(-135, -11, 260, 5);
+
+    // Vertical tail
+    ctx.fillStyle = "#ffffff";
+
+    ctx.beginPath();
+    ctx.moveTo(-125, -20);
+    ctx.lineTo(-158, -85);
+    ctx.lineTo(-140, -85);
+    ctx.lineTo(-95, -18);
+    ctx.fill();
+
+    // Horizontal tail
+    ctx.beginPath();
+    ctx.moveTo(-125, -10);
+    ctx.lineTo(-160, 20);
+    ctx.lineTo(-135, 20);
+    ctx.lineTo(-90, 0);
+    ctx.fill();
+
+    // Main wing
+    ctx.fillStyle = "#cbd8df";
+
+    ctx.beginPath();
+    ctx.moveTo(-10, -18);
+    ctx.lineTo(65, 38);
+    ctx.lineTo(110, 40);
+    ctx.lineTo(50, -22);
+    ctx.fill();
+
+    // Upper wing
+    ctx.fillStyle = "#aabdc8";
+
+    ctx.beginPath();
+    ctx.moveTo(5, -23);
+    ctx.lineTo(75, -68);
+    ctx.lineTo(98, -65);
+    ctx.lineTo(52, -18);
+    ctx.fill();
+
+    // Engines
+    ctx.fillStyle = "#617d90";
+
+    ctx.beginPath();
+    ctx.ellipse(48, 22, 24, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.ellipse(77, -48, 22, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cockpit
+    ctx.fillStyle = "#193c54";
+
+    ctx.beginPath();
+    ctx.moveTo(143, -25);
+    ctx.lineTo(166, -17);
+    ctx.lineTo(144, -14);
+    ctx.fill();
+
+    // Passenger windows
+    ctx.fillStyle = "#315c76";
+
+    for (let i = 0; i < 13; i++) {
+        ctx.fillRect(-112 + i * 18, -24, 9, 5);
+    }
+
+    // Landing gear
+    if (gearDown) {
+
+        ctx.strokeStyle = "#182b38";
+        ctx.lineWidth = 4;
+
+        ctx.beginPath();
+
+        ctx.moveTo(85, -5);
+        ctx.lineTo(85, 26);
+
+        ctx.moveTo(-65, -5);
+        ctx.lineTo(-65, 26);
+
+        ctx.stroke();
+
+        ctx.fillStyle = "#111e29";
+
+        ctx.beginPath();
+        ctx.arc(85, 28, 6, 0, Math.PI * 2);
+        ctx.arc(-65, 28, 6, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.restore();
+}
+
+// =====================================
+// SCENE RENDERING
+// =====================================
+
+function draw() {
+
+    const w = canvas.width;
+    const h = canvas.height;
+
+    // Sky
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+
+    sky.addColorStop(0, "#78b2d4");
+    sky.addColorStop(0.65, "#d5e5e8");
+    sky.addColorStop(0.66, "#899fa2");
+    sky.addColorStop(1, "#45545e");
+
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Clouds
+    ctx.fillStyle = "rgba(255,255,255,.4)";
+
+    for (let i = 0; i < 5; i++) {
+
+        let x = (
+            (i * 260 - distance * 0.12) % 1300 + 1300
+        ) % 1300 - 80;
+
+        ctx.beginPath();
+        ctx.ellipse(x, 75 + i % 2 * 25, 48, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Airport buildings
+    for (let i = 0; i < 8; i++) {
+
+        let bx = (
+            (i * 190 - distance * 0.25) % 1520 + 1520
+        ) % 1520 - 100;
+
+        ctx.fillStyle = "#718a91";
+        ctx.fillRect(bx, 215, 110, 45);
+
+        ctx.fillStyle = "#dce8e7";
+        ctx.fillRect(bx + 12, 225, 25, 14);
+        ctx.fillRect(bx + 50, 225, 25, 14);
+    }
+
+    // Runway
+    ctx.fillStyle = "#303d49";
+    ctx.fillRect(0, 275, w, 145);
+
+    ctx.fillStyle = "#e5e9e9";
+    ctx.fillRect(0, 272, w, 4);
+
+    // Runway markings
+    // Visual speed increases as aircraft velocity increases.
+    const visualSpeed = velocity * 2.5;
+    const offset = (distance * 1.4) % 180;
+
+    for (let x = -offset; x < w; x += 180) {
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(x + 20, 335, 95, 7);
+    }
+
+    // Runway edge lights
+    for (let x = -(distance * 1.4) % 55; x < w; x += 55) {
+
+        ctx.fillStyle = "#d6e9e4";
+        ctx.fillRect(x, 280, 4, 3);
+    }
+
+    // Climbing animation
+    const climbHeight = airborne
+        ? Math.min(130, 15 + climbTime * 40)
+        : 0;
+
+    const pitch = airborne
+        ? Math.min(0.20, 0.07 + climbTime * 0.035)
+        : 0;
+
+    // Aircraft shadow
+    ctx.fillStyle = airborne
+        ? "rgba(0,0,0,0.08)"
+        : "rgba(0,0,0,0.20)";
+
+    ctx.beginPath();
+    ctx.ellipse(330, 285, 100, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Draw aircraft
+    drawPlane(
+        330,
+        250 - climbHeight,
+        pitch,
+        !airborne || climbTime < 1
+    );
+
+    // Information overlay
+    ctx.fillStyle = "rgba(5,20,35,.85)";
+    ctx.fillRect(18, 18, 235, 50);
+
+    ctx.fillStyle = "white";
+    ctx.font = "bold 15px Arial";
+    ctx.fillText("TAKEOFF", 30, 38);
+
+    ctx.font = "13px Arial";
+    ctx.fillText(
+        Math.round(distance) + " metres travelled",
+        30,
+        56
+    );
+
+    if (airborne) {
+
+        ctx.fillStyle = "rgba(5,25,35,.85)";
+        ctx.fillRect(18, 80, 245, 38);
+
+        ctx.fillStyle = "#65e6a9";
+        ctx.font = "bold 16px Arial";
+
+        ctx.fillText("AIRBORNE · LIFTOFF", 30, 105);
+    }
+}
+
+// =====================================
+// DASHBOARD
+// =====================================
+
+function updateDashboard() {
+
+    $("speed").textContent =
+        (velocity * 3.6).toFixed(1) + " km/h";
+
+    $("distance").textContent =
+        distance.toFixed(1) + " m";
+
+    $("accel").textContent =
+        getAcceleration().toFixed(3) + " m/s²";
+
+    $("time").textContent =
+        elapsed.toFixed(2) + " s";
+
+    $("massVal").textContent =
+        mass.toLocaleString() + " kg";
+
+    $("thrustVal").textContent =
+        (thrust / 1000).toFixed(1) + " kN";
+
+    $("rotationVal").textContent =
+        rotation + " knots";
+
+    $("thrustLive").textContent =
+        (thrust / 1000).toFixed(2) + " kN";
+
+    $("oppLive").textContent =
+        (opposingForce() / 1000).toFixed(2) + " kN";
+
+    $("netLive").textContent =
+        ((thrust - opposingForce()) / 1000).toFixed(2) + " kN";
+
+    $("targetLive").textContent =
+        targetSpeed().toFixed(2) + " m/s";
+
+    const percentage = Math.min(
+        100,
+        velocity / targetSpeed() * 100
+    );
+
+    $("progress").style.width = percentage + "%";
+
+    $("progressText").textContent =
+        percentage.toFixed(1) + "% of rotation speed reached";
+}
+
+// =====================================
+// PHYSICS SIMULATION
+// =====================================
+
+function animate(timestamp) {
+
+    if (!running) return;
+
+    // Actual elapsed animation time
+    const dt = Math.min(
+        (timestamp - lastFrame) / 1000,
+        0.04
+    );
+
+    lastFrame = timestamp;
+
+    const steps = Math.max(1, Math.ceil(dt / 0.01));
+    const step = dt / steps;
+
+    if (!airborne) {
+
+        for (let i = 0; i < steps; i++) {
+
+            // Newton's Second Law
+            const netForce = thrust - opposingForce();
+            const a = netForce / mass;
+
+            // Velocity increases every physics step
+            velocity += a * step;
+
+            // Distance calculation
+            distance += velocity * step;
+
+            elapsed += step;
+
+            // Rotation speed reached
+            if (velocity >= targetSpeed()) {
+
+                velocity = targetSpeed();
+
+                airborne = true;
+                climbTime = 0;
+
+                $("status").textContent =
+                    "LIFTOFF! Aircraft is airborne";
+
+                break;
+            }
+        }
+
+    } else {
+
+        // Continue climbing
+        climbTime += dt;
+
+        distance += velocity * dt;
+
+        if (climbTime >= 4) {
+
+            running = false;
+            $("start").disabled = false;
+
+            $("status").textContent =
+                "Takeoff completed successfully";
+        }
+    }
+
+    updateDashboard();
+    draw();
+
+    if (running) {
+        animationId = requestAnimationFrame(animate);
+    }
+}
+
+// =====================================
+// BUTTON CONTROLS
+// =====================================
+
+$("start").onclick = () => {
+
+    if (running || airborne) return;
+
+    running = true;
+    lastFrame = performance.now();
+
+    $("start").disabled = true;
+
+    $("status").textContent =
+        "Accelerating down runway...";
+
+    animationId = requestAnimationFrame(animate);
+};
+
+$("pause").onclick = () => {
+
+    running = false;
+
+    cancelAnimationFrame(animationId);
+
+    $("start").disabled = airborne;
+
+    $("status").textContent =
+        "Simulation paused";
+};
+
+$("reset").onclick = () => {
+
+    running = false;
+
+    cancelAnimationFrame(animationId);
+
+    velocity = 0;
+    distance = 0;
+    elapsed = 0;
+
+    airborne = false;
+    climbTime = 0;
+
+    $("start").disabled = false;
+
+    $("status").textContent =
+        "Aircraft ready";
+
+    updateDashboard();
+    draw();
+};
+
+// =====================================
+// ADJUSTABLE PARAMETERS
+// =====================================
+
+$("mass").oninput = e => {
+
+    mass = Number(e.target.value);
+
+    updateDashboard();
+    draw();
+};
+
+$("thrust").oninput = e => {
+
+    thrust = Number(e.target.value);
+
+    updateDashboard();
+    draw();
+};
+
+$("rotation").oninput = e => {
+
+    rotation = Number(e.target.value);
+
+    updateDashboard();
+    draw();
+};
+
+// =====================================
+// INITIALIZATION
+// =====================================
+
+// Aircraft is drawn immediately on page load.
+updateDashboard();
+draw();
+
+</script>
+
+</body>
+</html>
